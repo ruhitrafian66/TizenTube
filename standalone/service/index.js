@@ -11,6 +11,15 @@ const startServer = require('./utils/cobaltProxyServer.js');
 const URL = require('url');
 const path = require('path');
 const injector = require('./utils/injector.js');
+const rawFetch = require('./utils/rawFetch.js');
+
+// Old Node (Tizen 6 and earlier) rejects responses with more than 8 KB of headers, which
+// youtube.com/tv exceeds. Use the raw HTTPS client there; video streams stay on node-fetch.
+const isOldNode = parseInt(process.version.split('.')[0].replace('v', '')) < 13;
+function proxyFetch(targetUrl, options) {
+    const useRaw = isOldNode && targetUrl.indexOf('https://') === 0 && targetUrl.indexOf('.googlevideo.com') === -1;
+    return useRaw ? rawFetch(targetUrl, options) : fetch(targetUrl, options);
+}
 
 app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -88,7 +97,7 @@ app.all('*', (req, res) => {
         redirect: 'manual'
     };
 
-    fetch(targetUrl, fetchOptions)
+    proxyFetch(targetUrl, fetchOptions)
         .then((response) => {
             if (req.method === 'OPTIONS') {
                 res.status(200);
