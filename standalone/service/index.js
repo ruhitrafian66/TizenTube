@@ -5,6 +5,9 @@
 const express = require('express');
 const app = express();
 const PORT = 8100;
+// The published userscript (mods/features/standaloneUserscript.js) rewrites youtube.com URLs to
+// this port, not to PORT. Nothing listened there, so captions and playback stats never loaded.
+const ALT_PORT = 8099;
 const fetch = require('node-fetch');
 const cobaltSetup = require('./utils/cobaltSetup.js');
 const startServer = require('./utils/cobaltProxyServer.js');
@@ -21,10 +24,24 @@ function proxyFetch(targetUrl, options) {
     return useRaw ? rawFetch(targetUrl, options) : fetch(targetUrl, options);
 }
 
+// The userscript sends youtube.com requests (captions, stats) to ALT_PORT, so the page on
+// PORT calls this service cross-origin. A request with credentials is refused when the
+// answer says "*", so name the page's origin when there is one.
+function setCors(req, res) {
+    const origin = req.headers['origin'];
+    if (origin && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+    } else {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+}
+
 app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    setCors(req, res);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, PATCH, DELETE');
-    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || '*');
     if (req.method === 'OPTIONS') {
         return res.status(200).end();
     }
@@ -109,8 +126,8 @@ app.all('*', (req, res) => {
             for (const key in headerKeys) {
                 if (Object.prototype.hasOwnProperty.call(headerKeys, key)) {
                     const lowerKey = key.toLowerCase();
-                    const skipHeaders = ['content-encoding', 'content-length', 'transfer-encoding', 'content-security-policy', 'alt-svc'];
-                    if (isCorsBypass) skipHeaders.push('access-control-allow-origin');
+                    const skipHeaders = ['content-encoding', 'content-length', 'transfer-encoding', 'content-security-policy', 'alt-svc',
+                        'access-control-allow-origin', 'access-control-allow-credentials', 'vary'];
 
                     if (skipHeaders.indexOf(lowerKey) !== -1) continue;
 
@@ -137,7 +154,7 @@ app.all('*', (req, res) => {
                 }
             }
 
-            res.setHeader('Access-Control-Allow-Origin', '*');
+            setCors(req, res);
 
             const contentType = response.headers.get('content-type') || '';
 
@@ -204,6 +221,7 @@ app.all('*', (req, res) => {
 });
 
 app.listen(PORT, '127.0.0.1');
+app.listen(ALT_PORT, '127.0.0.1').on('error', (e) => console.error(`Cannot listen on ${ALT_PORT}: ${e}`));
 
 
 if (cobaltSetup()) {
